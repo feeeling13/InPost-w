@@ -372,6 +372,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
     <div class="small">Kod lobby — ziomki wpisują go u siebie</div>
     <div class="codebig" id="lobCode">----</div>
     <div class="row" style="justify-content:center"><button class="link" id="lobShare">Wyślij link zaproszenia</button></div>
+    <p class="small" id="lobHostTip" style="margin:4px 0 0">Nie zamykaj tej karty i nie blokuj ekranu — twój telefon robi za serwer gry. Kod wyślij przyciskiem wyżej i wracaj.</p>
   </div>
   <div class="card">
     <div class="row"><div class="label">Gracze</div><span class="small" id="lobCount"></span></div>
@@ -734,7 +735,7 @@ function renderHome(){const r=SS.get('host',null);$('#goResume').hidden=!r;if(r)
 $('#goLocal').addEventListener('click',()=>{isHost=false;$('#cfgSlotSetup').appendChild($('#cfgBox'));renderSetup();show('setup')});
 $('#goHost').addEventListener('click',()=>openJoin('host'));
 $('#goJoin').addEventListener('click',()=>openJoin('join'));
-$('#goResume').addEventListener('click',()=>{const r=SS.get('host',null);if(!r)return;setNet('Przywracam lobby…');hostCreate(r.name,r).catch(e=>{setNet('');SS.set('host',null);renderHome();toast('Nie udało się przywrócić lobby')})});
+$('#goResume').addEventListener('click',()=>{const r=SS.get('host',null);if(!r)return;setNet('Przywracam lobby…');hostCreate(r.name,r).catch(e=>{setNet('');toast('Nie udało się przywrócić lobby — sprawdź internet')})});
 
 /* ================= LOCAL GAME ================= */
 let G=null;
@@ -859,36 +860,89 @@ $('#jGo').addEventListener('click',async()=>{
     $('#jStatus').textContent='';
   }catch(err){
     const m=err&&err.message;b.disabled=false;
-    $('#jStatus').textContent=m==='quiet'?'':m==='nolobby'?'Nie ma lobby z takim kodem. Sprawdź literki.':m==='peerjs'?'Nie udało się załadować modułu sieciowego.':'Nie udało się połączyć. Sprawdź internet i spróbuj jeszcze raz.';
-    if(peer&&!joined&&!isHost){try{peer.destroy()}catch(_){}peer=null}
+    $('#jStatus').textContent=m==='quiet'?'':jMode==='host'?'Nie udało się założyć lobby. Sprawdź internet i spróbuj jeszcze raz.':m==='nolobby'?'Nie znalazłem tego lobby. Sprawdź kod — i czy host ma grę otwartą na ekranie (nie w tle).':'Nie udało się połączyć. Host musi mieć grę otwartą na ekranie. Spróbuj jeszcze raz za chwilę.';
   }
 });
 
+/* ---- MQTT relay: wiadomości przez publiczny broker (przechodzi przez każdy NAT), P2P jako zapas ---- */
+const te=new TextEncoder(),td=new TextDecoder();
+const BROKERS=QS.get('mq')?[QS.get('mq')]:['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const TOP=c=>'impgra/v1/'+String(c).toUpperCase();
+const cat=(...a)=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let i=0;a.forEach(x=>{o.set(x,i);i+=x.length});return o};
+const mstr=s=>{const b=te.encode(s);return cat(new Uint8Array([b.length>>8,b.length&255]),b)};
+const mpk=(h,body)=>{const l=[];let n=body.length;do{let d=n%128;n=Math.floor(n/128);if(n>0)d|=128;l.push(d)}while(n>0);return cat(new Uint8Array([h,...l]),body)};
+class MQ{
+  constructor(url){this.url=url;this.cid='ig'+rid(12);this.subs=new Set();this.h={};this.ok=false;this.closed=false;this.buf=new Uint8Array(0);this.pid=0;this.tries=0;this.open()}
+  on(e,f){(this.h[e]=this.h[e]||[]).push(f);return this}
+  emit(e,...a){(this.h[e]||[]).forEach(f=>{try{f(...a)}catch(err){console.error(err)}})}
+  open(){
+    if(this.closed)return;let ws;
+    try{ws=new WebSocket(this.url,['mqtt'])}catch(e){this.retry();return}
+    this.ws=ws;ws.binaryType='arraybuffer';this.buf=new Uint8Array(0);
+    ws.onopen=()=>{try{ws.send(mpk(0x10,cat(mstr('MQTT'),new Uint8Array([4,2,0,30]),mstr(this.cid))))}catch(e){}};
+    ws.onmessage=e=>{if(this.ws===ws&&e.data instanceof ArrayBuffer)this.data(new Uint8Array(e.data))};
+    const down=()=>{if(this.ws!==ws)return;this.ws=null;clearInterval(this.pi);clearTimeout(this.ct);const was=this.ok;this.ok=false;try{ws.close()}catch(e){}if(was)this.emit('down');this.retry()};
+    ws.onclose=down;ws.onerror=down;
+    clearTimeout(this.ct);this.ct=setTimeout(()=>{if(this.ws===ws&&!this.ok)down()},8000);
+  }
+  retry(){if(this.closed)return;clearTimeout(this.rt);this.tries++;this.rt=setTimeout(()=>this.open(),Math.min(10000,500*this.tries))}
+  kick(){if(this.closed||this.ok)return;clearTimeout(this.rt);clearTimeout(this.ct);const w=this.ws;this.ws=null;if(w)try{w.close()}catch(e){}this.open()}
+  close(){this.closed=true;clearTimeout(this.rt);clearTimeout(this.ct);clearInterval(this.pi);const w=this.ws;this.ws=null;this.ok=false;if(w)try{w.close()}catch(e){}}
+  raw(b){try{this.ws.send(b);return true}catch(e){return false}}
+  subPk(t){this.pid=this.pid%65535+1;return mpk(0x82,cat(new Uint8Array([this.pid>>8,this.pid&255]),mstr(t),new Uint8Array([0])))}
+  sub(t){this.subs.add(t);if(this.ok)this.raw(this.subPk(t))}
+  pub(t,o){if(!this.ok||!this.ws)return false;return this.raw(mpk(0x30,cat(mstr(t),te.encode(JSON.stringify(o)))))}
+  data(ch){
+    this.buf=this.buf.length?cat(this.buf,ch):ch;
+    for(;;){const b=this.buf;if(b.length<2)return;let m=1,rl=0,i=1,d;
+      do{if(i>=b.length)return;d=b[i++];rl+=(d&127)*m;m*=128}while((d&128)&&i<5);
+      const tot=i+rl;if(b.length<tot)return;
+      this.pkt(b[0],b.subarray(i,tot));this.buf=b.subarray(tot)}
+  }
+  pkt(h,body){
+    const ty=h>>4;
+    if(ty===2){clearTimeout(this.ct);if(body[1]!==0){const w=this.ws;this.ws=null;try{w&&w.close()}catch(e){}this.retry();return}
+      this.ok=true;this.tries=0;[...this.subs].forEach(t=>this.raw(this.subPk(t)));
+      clearInterval(this.pi);this.pi=setInterval(()=>this.raw(new Uint8Array([0xC0,0])),20000);this.emit('up')}
+    else if(ty===3){const q=(h>>1)&3,tl=(body[0]<<8)|body[1],t=td.decode(body.subarray(2,2+tl));let o;try{o=JSON.parse(td.decode(body.subarray(2+tl+(q?2:0))))}catch(e){return}this.emit('msg',t,o)}
+  }
+}
+let mqs=[],mqActive=null,via=null,sess=0,welcomeHook=null,clientCid='';
+const mqConns=new Map();
+function stopTransports(){mqs.forEach(m=>m.close());mqs=[];mqConns.clear();mqActive=null;const pr=peer;peer=null;conn=null;try{pr&&pr.destroy()}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'||!online&&!welcomeHook)return;mqs.forEach(m=>m.kick());if(peer&&!peer.destroyed&&peer.disconnected)try{peer.reconnect()}catch(e){}});
+
 /* ---- host ---- */
-function hostCreate(name,restore,attempt=0){
+function hostCreate(name,restore){
   return new Promise((res,rej)=>{
-    if(!window.Peer){rej(new Error('peerjs'));return}
-    const code=restore?restore.H.code:genCode();
-    const p=new Peer(PFX+code.toLowerCase(),peerOpts());let opened=false;
-    p.on('open',()=>{
-      opened=true;peer=p;isHost=true;online=true;joined=true;myId=myKey;off=0;setNet('');
+    stopTransports();const my=++sess,code=restore?restore.H.code:genCode();let started=false;
+    const start=()=>{
+      if(started||sess!==my)return;started=true;clearTimeout(to);
+      isHost=true;online=true;joined=true;myId=myKey;off=0;setNet('');
       if(restore){H=restore.H;Object.assign(cfg,restore.cfg);H.hostId=myKey;H.players.forEach(q=>{q.online=q.id===myKey})}
       else H={code,hostId:myKey,name,players:[{id:myKey,name,online:true,inGame:false,alive:false,imp:false,ready:false,vote:null,loaded:false,seen:Date.now()}],phase:'lobby',round:0,game:0};
       H.name=name;
       $('#cfgSlotLobby').appendChild($('#cfgBox'));
       const me=hp(myKey);if(me&&me.inGame)sendCard(me);
       wake(true);broadcast();res();
-    });
-    p.on('connection',c=>{c.on('data',d=>hostRecv(c,d));c.on('close',()=>hostClose(c));c.on('error',()=>hostClose(c))});
-    p.on('error',e=>{
-      if(!opened){try{p.destroy()}catch(_){}
-        if(e.type==='unavailable-id'&&!restore&&attempt<5)hostCreate(name,null,attempt+1).then(res,rej);
-        else if(e.type==='unavailable-id'&&restore&&attempt<10)setTimeout(()=>hostCreate(name,restore,attempt+1).then(res,rej),3000);
-        else rej(e);
-      }else if(e.type==='network'||e.type==='server-error'||e.type==='socket-error')setNet('Problem z siecią — gra działa dalej, nowi gracze mogą nie wbić');
-    });
-    p.on('disconnected',()=>{setTimeout(()=>{try{if(!p.destroyed)p.reconnect()}catch(_){}},1500)});
+    };
+    const to=setTimeout(()=>{if(!started&&sess===my){stopTransports();rej(new Error('timeout'))}},12000);
+    mqs=BROKERS.map(u=>{const m=new MQ(u);m.sub(TOP(code)+'/h');m.on('up',start);
+      m.on('msg',(t,d)=>{if(sess!==my||!d||typeof d.from!=='string'||!d.m)return;const cid=d.from.slice(0,24);let c=mqConns.get(cid);
+        if(!c){c={open:true,_mq:m,_cid:cid,send(x){return this._mq.pub(TOP(code)+'/c/'+this._cid,x)},close(){this.open=false}};mqConns.set(cid,c)}
+        c._mq=m;c.open=true;hostRecv(c,d.m)});
+      return m});
+    hostPeer(code,start,my,0);
   });
+}
+function hostPeer(code,onOpen,my,attempt){
+  if(!window.Peer||sess!==my)return;
+  let p;try{p=new Peer(PFX+code.toLowerCase(),peerOpts())}catch(e){return}
+  peer=p;
+  p.on('open',onOpen);
+  p.on('connection',c=>{c.on('data',d=>hostRecv(c,d));c.on('close',()=>hostClose(c));c.on('error',()=>hostClose(c))});
+  p.on('error',e=>{if(e.type==='unavailable-id'){try{p.destroy()}catch(_){}if(peer===p)peer=null;if(attempt<10)setTimeout(()=>hostPeer(code,onOpen,my,attempt+1),3000)}});
+  p.on('disconnected',()=>{setTimeout(()=>{try{if(!p.destroyed&&p.disconnected)p.reconnect()}catch(_){}},1500)});
 }
 const hp=id=>H&&H.players.find(p=>p.id===id);
 function sendTo(id,msg){if(id===myId){setTimeout(()=>recv(msg),0);return}const c=hostConns.get(id);if(c&&c.open)try{c.send(msg)}catch(e){}}
@@ -910,7 +964,7 @@ function hostRecv(c,d){
     hostConns.set(key,c);c._pid=key;
     c.send({t:'welcome',id:key});if(p.inGame)sendCard(p);broadcast();return;
   }
-  if(c._pid)hostHandle(c._pid,d);
+  if(c._pid)hostHandle(c._pid,d);else try{c.send({t:'who'})}catch(e){}
 }
 function hostClose(c){const id=c._pid;if(!id||hostConns.get(id)!==c)return;hostConns.delete(id);const p=hp(id);if(p){p.online=false;recheck();broadcast()}}
 setInterval(()=>{if(!isHost||!H)return;const now=Date.now();let ch=false;H.players.forEach(p=>{if(p.id!==H.hostId&&p.online&&now-(p.seen||0)>15000){p.online=false;ch=true}});if(ch){recheck();broadcast()}},5000);
@@ -999,38 +1053,60 @@ function hostKick(id){if(!isHost||id===myId)return;const p=hp(id);if(!p)return;
   ask('Wyrzucić '+p.name+'?','Będzie mógł wbić ponownie z kodem.','Wyrzuć',()=>{sendTo(id,{t:'kicked'});const c=hostConns.get(id);setTimeout(()=>{try{c&&c.close()}catch(e){}},300);hostConns.delete(id);H.players=H.players.filter(q=>q.id!==id);broadcast()})}
 
 /* ---- client ---- */
-let joinCode='',joinName='';
+let joinCode='',joinName='',p2pNoLobby=false;
+const mqConn={get open(){return !!(mqActive&&mqActive.ok)},send(x){return mqActive?mqActive.pub(TOP(joinCode)+'/h',{from:clientCid,m:x}):false},close(){}};
+const sendHello=c=>c.send({t:'hello',name:joinName,key:myKey});
 function clientJoin(code,name){
   return new Promise((res,rej)=>{
-    if(!window.Peer){rej(new Error('peerjs'));return}
-    joinCode=code;joinName=name;
-    const p=new Peer(peerOpts());peer=p;
-    const to=setTimeout(()=>{if(!joined)rej(new Error('timeout'))},15000);
-    p.on('open',()=>connectHost(()=>{clearTimeout(to);res()}));
-    p.on('error',e=>{if(e.type==='peer-unavailable'){if(!joined){clearTimeout(to);rej(new Error('nolobby'))}else setNet('Host chwilowo niedostępny — próbuję dalej…')}else if(!joined&&e.type!=='peer-unavailable'){clearTimeout(to);rej(e)}});
-    p.on('disconnected',()=>{setTimeout(()=>{try{if(!p.destroyed)p.reconnect()}catch(_){}},1500)});
+    stopTransports();const my=++sess;joinCode=code;joinName=name;via=null;clientCid='c'+rid(12);p2pNoLobby=false;
+    let done=false;
+    const status=t=>{if(!done)$('#jStatus').textContent=t};
+    const finish=err=>{if(done)return;done=true;clearTimeout(t1);clearTimeout(t2);welcomeHook=null;if(err){stopTransports();rej(err)}else res()};
+    welcomeHook=()=>finish();
+    status('Łączę z serwerem…');
+    mqs=BROKERS.map(u=>{const m=new MQ(u);m.sub(TOP(code)+'/c/'+clientCid);
+      m.on('up',()=>{if(sess!==my||via==='p2p')return;
+        if(!via){status('Szukam lobby '+code+'…');m.pub(TOP(code)+'/h',{from:clientCid,m:{t:'hello',name,key:myKey}})}
+        else if(!mqActive||!mqActive.ok||mqActive===m){mqActive=m;sendHello(mqConn)}});
+      m.on('msg',(t,d)=>{if(sess!==my||via==='p2p'||!d||typeof d!=='object')return;
+        if(!mqActive||!mqActive.ok)mqActive=m;
+        if(!via){via='mq';conn=mqConn;const pr=peer;peer=null;try{pr&&pr.destroy()}catch(e){}}
+        recv(d)});
+      return m});
+    const t1=setTimeout(()=>{if(!via&&sess===my){status('Próbuję połączenia bezpośredniego…');clientPeer(my)}},5000);
+    const t2=setTimeout(()=>{if(!joined&&sess===my)finish(new Error(p2pNoLobby?'nolobby':'timeout'))},17000);
   });
 }
-function connectHost(onOk){
-  if(!peer||peer.destroyed||peer.disconnected)return;
-  const c=peer.connect(PFX+joinCode.toLowerCase(),{reliable:true});conn=c;
-  c.on('open',()=>{online=true;c.send({t:'hello',name:joinName,key:myKey});for(let i=0;i<6;i++)setTimeout(()=>{if(c.open)c.send({t:'ping',c:Date.now()})},i*200);onOk&&onOk()});
-  c.on('data',recv);
+function clientPeer(my){
+  if(!window.Peer||sess!==my)return;
+  let p;try{p=new Peer(peerOpts())}catch(e){return}
+  peer=p;
+  p.on('open',()=>connectHost());
+  p.on('error',e=>{if(e.type==='peer-unavailable'){if(!joined)p2pNoLobby=true;else if(via==='p2p')setNet('Host chwilowo niedostępny — próbuję dalej…')}});
+  p.on('disconnected',()=>{setTimeout(()=>{try{if(!p.destroyed&&p.disconnected)p.reconnect()}catch(_){}},1500)});
+}
+function connectHost(){
+  if(!peer||peer.destroyed||peer.disconnected||via==='mq')return;
+  const c=peer.connect(PFX+joinCode.toLowerCase(),{reliable:true});
+  c.on('open',()=>{if(via==='mq'){try{c.close()}catch(e){}return}sendHello(c);for(let i=0;i<6;i++)setTimeout(()=>{if(c.open)c.send({t:'ping',c:Date.now()})},i*200)});
+  c.on('data',d=>{if(via==='mq')return;if(!via){via='p2p';const old=mqs;mqs=[];mqActive=null;old.forEach(m=>m.close())}if(via==='p2p'&&conn!==c)conn=c;recv(d)});
   c.on('close',()=>{if(conn===c&&joined)setNet('Rozłączono z hostem — łączę ponownie…')});
   c.on('error',()=>{});
 }
 setInterval(()=>{
   if(isHost||!joined)return;
   if(conn&&conn.open){conn.send({t:'ping',c:Date.now()});bestRtt*=1.05}
-  else if(peer&&!peer.destroyed&&!peer.disconnected)connectHost();
+  else if(via==='mq'){setNet('Łączę ponownie z lobby…');mqs.forEach(m=>m.kick())}
+  else if(via==='p2p'&&peer&&!peer.destroyed&&!peer.disconnected)connectHost();
 },4000);
 function net(msg){if(isHost)hostHandle(myId,msg);else if(conn&&conn.open)conn.send(msg);else toast('Brak połączenia z hostem')}
 function recv(m){
   switch(m.t){
-    case 'welcome':myId=m.id;if(!joined){joined=true;wake(true)}setNet('');break;
-    case 'state':ST=m.s;syncAudio();renderOnline();break;
-    case 'card':myCard=m.c;renderOnline();break;
-    case 'pong':{const now=Date.now(),rtt=now-m.c;if(rtt<=bestRtt){bestRtt=rtt;off=m.h+rtt/2-now}break}
+    case 'welcome':myId=m.id;online=true;if(!joined){joined=true;wake(true)}setNet('');if(welcomeHook){const f=welcomeHook;welcomeHook=null;f()}break;
+    case 'state':if(!joined)return;ST=m.s;syncAudio();renderOnline();break;
+    case 'card':if(!joined)return;myCard=m.c;renderOnline();break;
+    case 'pong':{const now=Date.now(),rtt=now-m.c;if(rtt<=bestRtt){bestRtt=rtt;off=m.h+rtt/2-now}if(via==='mq')setNet('');break}
+    case 'who':if(conn&&conn.open)sendHello(conn);break;
     case 'kicked':leaveOnline('Host wyrzucił cię z lobby');break;
     case 'closed':leaveOnline('Host zamknął lobby');break;
     case 'full':leaveOnline('Lobby jest pełne (max 20)');break;
@@ -1039,12 +1115,12 @@ function recv(m){
 function leaveOnline(msg){
   if(isHost&&H)H.players.forEach(p=>{if(p.id!==myId)sendTo(p.id,{t:'closed'})});
   else if(conn&&conn.open)try{conn.send({t:'bye'})}catch(e){}
-  const pr=peer;setTimeout(()=>{try{pr&&pr.destroy()}catch(e){}},400);
-  peer=null;conn=null;online=false;joined=false;isHost=false;H=null;ST=null;myCard=null;myId=null;hostConns.clear();shownG=-1;
+  ++sess;const oldM=mqs,oldP=peer;mqs=[];peer=null;mqActive=null;mqConns.clear();
+  setTimeout(()=>{oldM.forEach(m=>m.close());try{oldP&&oldP.destroy()}catch(e){}},500);
+  conn=null;online=false;joined=false;isHost=false;H=null;ST=null;myCard=null;myId=null;hostConns.clear();shownG=-1;via=null;welcomeHook=null;
   SS.set('host',null);stopAudio();setNet('');wake(false);
   $('#cfgSlotSetup').appendChild($('#cfgBox'));renderHome();show('home');if(msg)toast(msg);
 }
-
 /* ---- synced audio ---- */
 let curSid=null,schedSid=null,sentSid=null,playT=0;
 au.addEventListener('canplay',()=>{if(curSid&&curSid!=='x'&&sentSid!==curSid&&ST&&ST.music&&ST.music.song&&ST.music.song.sid===curSid){sentSid=curSid;net({t:'loaded',sid:curSid})}});
@@ -1079,7 +1155,7 @@ function rLobby(me){
   $('#lobPlayers').innerHTML=ST.players.map(p=>`<div class="prow"><i class="dot${p.online?' on':''}"></i><span>${esc(p.name)}${p.id===myId?' <small>(ty)</small>':''}</span>${p.id===ST.host?'<em class="badge">host</em>':''}${isHost&&p.id!==myId?`<button class="kick" data-kick="${esc(p.id)}" aria-label="Wyrzuć ${esc(p.name)}">×</button>`:''}</div>`).join('');
   const n=ST.players.filter(p=>p.online).length;$('#lobCount').textContent=`${n} ${plural(n,'osoba','osoby','osób')}`;
   const c=ST.cfg;
-  $('#lobSum').hidden=isHost;$('#lobWait').hidden=isHost;dock('lobDock',isHost);
+  $('#lobSum').hidden=isHost;$('#lobHostTip').hidden=!isHost;$('#lobWait').hidden=isHost;dock('lobDock',isHost);
   if(isHost){if($('#cfgBox').parentElement!==$('#cfgSlotLobby'))$('#cfgSlotLobby').appendChild($('#cfgBox'));renderSetup();
     const b=$('#lobStart');b.disabled=n<3;b.textContent=n<3?`Czekam na graczy (${n}/3)`:`Start! (${n} ${plural(n,'gracz','graczy','graczy')})`}
   else $('#lobSum').innerHTML=`<div class="label">Ustawienia hosta</div><div class="kv"><span>Tryb</span><b>${c.mode==='music'?'Muzyczny':'Klasyczny'}</b></div><div class="kv"><span>Impostorzy</span><b>${c.chaos?'Chaos (losowo)':c.imps}</b></div><div class="kv"><span>Kategorie</span><b>${c.ncat}</b></div><div class="kv"><span>Podpowiedź</span><b>${{none:'Brak',cat:'Kategoria',word:'Skojarzenie'}[c.hint]}</b></div>`;
