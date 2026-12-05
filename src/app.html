@@ -178,6 +178,12 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
 .tchip.cur{background:var(--cy);color:#06272b;font-weight:700}.tchip.done{opacity:.4}
 .tap{width:100%;margin-top:12px;min-height:56px;border-radius:16px;background:#ffb020;color:#2a1600;font-weight:900;font-size:17px}
 .wait{text-align:center;color:var(--mute);margin-top:14px}
+.vol{display:flex;align-items:center;gap:10px;margin-top:12px}
+.vol svg{width:24px;height:24px;flex:none;fill:none;stroke:var(--mute);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.vol input{flex:1;accent-color:var(--cy);height:36px;padding:0;border:0;background:none}
+.skiprow{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+.skipb{min-height:44px;padding:0 18px;border-radius:99px;background:var(--p2);border:1.5px solid var(--line);font-weight:700}
+.skipb[aria-pressed=true]{border-color:var(--red);color:var(--red)}
 </style>
 </head>
 <body>
@@ -302,6 +308,8 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
     <div class="label" id="lmHead">Teraz wybiera</div>
     <div class="turns" id="lmTurns"></div>
     <div id="lmNow"></div>
+    <div class="skiprow" id="lmSkipRow" hidden><button class="skipb" id="lmSkip">Pomiń piosenkę</button></div>
+    <label class="vol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><input type="range" class="volIn" min="0" max="100" aria-label="Głośność muzyki"></label><p class="small volNote" hidden style="margin:2px 0 0"></p>
     <div id="lmSlot" style="margin-top:12px"></div>
     <button class="btn cy" id="lmNext" style="width:100%;margin-top:14px">Następny gracz</button>
   </div>
@@ -419,7 +427,9 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
       <div class="label" id="otHead">Kolejka</div>
       <div class="turns" id="otTurns"></div>
       <div id="otNow"></div>
+      <div class="skiprow" id="otSkipRow" hidden><button class="skipb" id="otSkip" aria-pressed="false">Pomiń 0/0</button><span class="small" id="otSkipInfo"></span></div>
       <button class="tap" id="otTap" hidden>Dotknij, żeby słuchać</button>
+      <label class="vol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><input type="range" class="volIn" min="0" max="100" aria-label="Głośność muzyki"></label><p class="small volNote" hidden style="margin:2px 0 0"></p>
     </div>
     <div class="card" id="otSearchSlot" hidden></div>
   </div>
@@ -633,8 +643,48 @@ function unlockAudio(){
 }
 document.addEventListener('pointerdown',unlockAudio,{passive:true});
 function beep(){try{if(!ac)return;[0,.35,.7].forEach(d=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;o.connect(g);g.connect(ac.destination);const t=ac.currentTime+d;g.gain.setValueAtTime(.3,t);g.gain.exponentialRampToValueAtTime(.001,t+.3);o.start(t);o.stop(t+.3)})}catch(e){}}
-function stopAudio(){au.pause();clearTimeout(playT);curSid=null;$$('.now').forEach(n=>n.classList.remove('play'))}
-setInterval(()=>{const p=au.duration&&isFinite(au.duration)?au.currentTime/au.duration:0;$$('.prog i').forEach(i=>i.style.width=(Math.min(1,p)*100)+'%');$$('.now').forEach(n=>n.classList.toggle('play',!au.paused))},250);
+/* Odtwarzacz: zwykły <audio>, a tam gdzie strona nie może zmieniać głośności (iPhone) — Web Audio z regulacją */
+const volOk=!new URLSearchParams(location.search).has('wa')&&(()=>{try{const a=new Audio();a.volume=.5;return Math.abs(a.volume-.5)<.01}catch(e){return false}})();
+let vol=Math.min(100,Math.max(0,+S.get('vol',80)))/100;
+const PL={url:null,buf:null,src:null,gain:null,t0:0,playing:false,useWA:false,endedF:false,failed:false,
+  load(url){
+    this.stop();this.url=url;this.buf=null;this.useWA=false;this.endedF=false;this.failed=false;
+    if(!volOk&&ac&&window.fetch){
+      return fetch(url,{mode:'cors'}).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()})
+        .then(ab=>new Promise((res,rej)=>{const pr=ac.decodeAudioData(ab,res,rej);if(pr&&pr.catch)pr.catch(rej)}))
+        .then(b=>{if(this.url===url){this.buf=b;this.useWA=true}}).catch(()=>this.elLoad(url));
+    }
+    return this.elLoad(url);
+  },
+  elLoad(url){
+    if(this.url!==url)return Promise.resolve();
+    au.dataset.real='1';au.src=url;try{au.volume=vol}catch(e){}try{au.load()}catch(e){}
+    return new Promise(res=>{const done=ev=>{au.removeEventListener('canplay',done);au.removeEventListener('error',done);clearTimeout(t);if(ev&&ev.type==='error')this.failed=true;res()};const t=setTimeout(done,7000);au.addEventListener('canplay',done);au.addEventListener('error',done)});
+  },
+  play(off=0){
+    this.endedF=false;
+    if(this.useWA&&this.buf){
+      try{ac.resume&&ac.resume()}catch(e){}
+      this.stopSrc();if(!this.gain){this.gain=ac.createGain();this.gain.connect(ac.destination)}this.gain.gain.value=vol;
+      const s=ac.createBufferSource();s.buffer=this.buf;s.connect(this.gain);off=Math.max(0,Math.min(off,this.buf.duration-.05));
+      s.onended=()=>{if(this.src===s){this.playing=false;this.endedF=true}};
+      s.start(0,off);this.src=s;this.t0=ac.currentTime-off;this.playing=true;
+      return ac.state==='running'?Promise.resolve():Promise.reject(new Error('locked'));
+    }
+    try{au.currentTime=off}catch(e){}try{au.volume=vol}catch(e){}
+    return au.play()||Promise.resolve();
+  },
+  stopSrc(){if(this.src){const s=this.src;this.src=null;try{s.onended=null;s.stop()}catch(e){}}},
+  stop(){this.stopSrc();this.playing=false;try{au.pause()}catch(e){}},
+  get paused(){return this.useWA?!this.playing:au.paused},
+  get ended(){return this.useWA?this.endedF:au.ended},
+  progress(){if(this.useWA&&this.buf)return this.playing?Math.min(1,(ac.currentTime-this.t0)/this.buf.duration):(this.endedF?1:0);return au.duration&&isFinite(au.duration)?au.currentTime/au.duration:0},
+  setVol(v){vol=v;S.set('vol',Math.round(v*100));try{au.volume=v}catch(e){}if(this.gain)this.gain.gain.value=v}
+};
+$$('.volIn').forEach(i=>{i.value=Math.round(vol*100);i.addEventListener('input',()=>{PL.setVol(i.value/100);$$('.volIn').forEach(o=>{if(o!==i)o.value=i.value})})});
+function stopAudio(){PL.stop();clearTimeout(playT);curSid=null;$$('.now').forEach(n=>n.classList.remove('play'))}
+setInterval(()=>{const p=PL.progress();$$('.prog i').forEach(i=>i.style.width=(Math.min(1,p)*100)+'%');$$('.now').forEach(n=>n.classList.toggle('play',!PL.paused));
+  const noVol=!volOk&&!!PL.url&&!PL.useWA;$$('.volNote').forEach(n=>{n.hidden=!noVol;n.textContent='Tej piosenki nie da się tu ściszyć suwakiem — użyj przycisków głośności w telefonie.'})},250);
 function nowHTML(s,showT){
   const art=safeUrl(s.art)?`<img src="${esc(s.art)}" alt="">`:'<div class="disc"></div>';
   const t=showT?`<b>${esc(s.title)}</b><small>${esc(s.artist)}</small>`:`<b>Tytuł ukryty</b><small>słuchajcie uważnie</small>`;
@@ -792,19 +842,27 @@ function renderLM(){
   $('#lmHead').textContent=done?'Wszyscy zagrali! Pogadajcie i głosujcie.':`Teraz wybiera: ${cur.name}`;
   $('#lmTurns').innerHTML=LM.order.map((i,j)=>`<span class="tchip${j<LM.turn?' done':j===LM.turn?' cur':''}">${esc(G.players[i].name)}</span>`).join('');
   $('#lmNow').innerHTML=LM.song?nowHTML(LM.song,cfg.showTitle):'';
+  $('#lmSkipRow').hidden=!LM.song;
   $('#lmSlot').hidden=done||!!LM.song;
   $('#lmNext').hidden=done||!LM.song;updLM();
   const tv=$('#toVote');tv.disabled=!done;tv.textContent=done?'Głosowanie':'Głosowanie po piosenkach';
 }
 function updLM(){
-  if(!LM||!LM.song)return;const b=$('#lmNext'),rem=Math.ceil((LM.song.at+SONG_MS-Date.now())/1000);
-  if(rem>0&&!au.ended){b.disabled=true;b.textContent=`Słuchamy… ${rem} s`}else{b.disabled=false;b.textContent=LM.turn===LM.order.length-1?'Koniec kolejki':'Następny gracz'}
+  if(!LM||!LM.song)return;const b=$('#lmNext');
+  if(!LM.song.at){b.disabled=true;b.textContent='Ładowanie piosenki…';return}
+  const rem=Math.ceil((LM.song.at+SONG_MS-Date.now())/1000);$('#lmSkipRow').hidden=rem<=0||PL.ended;
+  if(rem>0&&!PL.ended){b.disabled=true;b.textContent=`Słuchamy… ${rem} s`}else{b.disabled=false;b.textContent=LM.turn===LM.order.length-1?'Koniec kolejki':'Następny gracz'}
 }
-function lmPick(t){LM.song=Object.assign({},t,{by:G.players[LM.order[LM.turn]].name,at:Date.now()});au.dataset.real='1';au.src=t.url;au.currentTime=0;au.play().catch(()=>toast('Stuknij jeszcze raz, żeby puścić'));renderLM()}
-$('#lmNext').addEventListener('click',()=>{if($('#lmNext').disabled)return;au.pause();LM.turn++;LM.song=null;if(LM.turn<LM.order.length)mountSearch($('#lmSlot'),lmPick);renderLM()});
+function lmPick(t){
+  const song=LM.song=Object.assign({},t,{by:G.players[LM.order[LM.turn]].name,at:0});renderLM();
+  PL.load(t.url).then(()=>{if(LM&&LM.song===song){if(PL.failed)toast('Ta piosenka nie chce się załadować — pomiń ją');PL.play(0).catch(()=>toast('Stuknij „Pomiń” albo spróbuj innej piosenki'));song.at=Date.now();renderLM()}});
+}
+function lmAdvance(){PL.stop();LM.turn++;LM.song=null;if(LM.turn<LM.order.length)mountSearch($('#lmSlot'),lmPick);renderLM()}
+$('#lmNext').addEventListener('click',()=>{if(!$('#lmNext').disabled)lmAdvance()});
+$('#lmSkip').addEventListener('click',()=>{if(LM&&LM.song)lmAdvance()});
 
 let sel=-1;
-function toVote(){stopTimer();au.pause();sel=-1;
+function toVote(){stopTimer();PL.stop();sel=-1;
   $('#vGrid').innerHTML=G.players.map((p,i)=>`<button class="pl${p.alive?'':' out'}" data-pl="${i}" aria-pressed="false">${esc(p.name)}</button>`).join('');
   const b=$('#vEject');b.disabled=true;b.textContent='Wybierz gracza';show('vote')}
 $('#toVote').addEventListener('click',toVote);
@@ -837,7 +895,7 @@ function fillResult(pre,win,guessed,word,cat,imps){
   $('#'+pre+'ImpL').textContent=imps.length>1?'Impostorzy':'Impostor';$('#'+pre+'Imps').textContent=imps.join(', ');
 }
 function finish(win,guessed){
-  stopTimer();au.pause();
+  stopTimer();PL.stop();
   fillResult('rs',win,guessed,G.word,G.cat,G.players.filter(p=>p.imp).map(p=>p.name));
   if(win)addScores(G.players,win);
   buzz(win?[80,60,80,60,200]:40);show('result');
@@ -920,7 +978,7 @@ class MQ{
   }
 }
 let mqs=[],mqActive=null,via=null,sess=0,welcomeHook=null,clientCid='';
-const VER='6';
+const VER='7';
 function diag(){const sh=u=>{try{return new URL(u).hostname.split('.').slice(-2,-1)[0]}catch(e){return '?'}};
   const m=mqs.map(x=>sh(x.url)+(x.ok?' ✓':x.ws?' …':' ✗')).join(' · ')||'serwery –';
   const p=peer?(peer.open?'P2P ✓':peer.destroyed||peer.disconnected?'P2P ✗':'P2P …'):'P2P –';
@@ -1004,6 +1062,13 @@ function hostHandle(pid,d){
         m.song={sid:rid(6),title:String(t.title||'').slice(0,120),artist:String(t.artist||'').slice(0,120),art:safeUrl(t.art),url:t.url,by:p.name,byId:pid,playAt:null};
         H.players.forEach(q=>q.loaded=false);clearTimeout(loadT);loadT=setTimeout(hostSchedule,6000);broadcast();
       }break}
+    case 'skip':{
+      const sg=m&&m.song;
+      if(H.phase!=='talk'||!sg||!sg.playAt||!p.inGame||Date.now()>sg.playAt+SONG_MS)break;
+      sg.skips=sg.skips||[];if(!sg.skips.includes(pid))sg.skips.push(pid);
+      const n=H.players.filter(q=>q.inGame&&q.online).length;
+      if(sg.skips.length>=Math.floor(n/2)+1)advance();else broadcast();
+      break}
     case 'loaded':if(m&&m.song&&d.sid===m.song.sid&&!m.song.playAt){p.loaded=true;if(H.players.filter(q=>q.inGame&&q.online).every(q=>q.loaded))hostSchedule()}break;
     case 'next':{
       if(H.phase!=='talk'||!m||m.turn>=m.order.length)break;
@@ -1144,21 +1209,20 @@ function leaveOnline(msg){
   $('#cfgSlotSetup').appendChild($('#cfgBox'));renderHome();show('home');if(msg)toast(msg);
 }
 /* ---- synced audio ---- */
-let curSid=null,schedSid=null,sentSid=null,playT=0;
-au.addEventListener('canplay',()=>{if(curSid&&curSid!=='x'&&sentSid!==curSid&&ST&&ST.music&&ST.music.song&&ST.music.song.sid===curSid){sentSid=curSid;net({t:'loaded',sid:curSid})}});
-au.addEventListener('error',()=>{if(curSid&&sentSid!==curSid&&online){sentSid=curSid;net({t:'loaded',sid:curSid});toast('Ta piosenka nie chce się załadować')}});
+let curSid=null,schedSid=null,sentSid=null,playT=0,pendPlay=null;
 function syncAudio(){
   if(!online)return;
   const s=ST&&ST.phase==='talk'&&ST.music&&ST.music.song;
   const me=ST&&ST.players.find(p=>p.id===myId);
   if(!s||!me||!me.inGame){if(curSid){stopAudio();schedSid=null}$('#otTap').hidden=true;return}
-  if(s.sid!==curSid){curSid=s.sid;schedSid=null;clearTimeout(playT);au.dataset.real='1';au.src=s.url;try{au.load()}catch(e){}$('#otTap').hidden=true}
+  if(s.sid!==curSid){const sid=curSid=s.sid;schedSid=null;clearTimeout(playT);$('#otTap').hidden=true;
+    PL.load(s.url).then(()=>{if(curSid!==sid)return;if(PL.failed)toast('Ta piosenka nie chce się załadować');if(sentSid!==sid){sentSid=sid;net({t:'loaded',sid})}if(pendPlay&&pendPlay.sid===sid){const f=pendPlay.go;pendPlay=null;f()}})}
   if(s.playAt&&schedSid!==s.sid){schedSid=s.sid;clearTimeout(playT);
-    const go=()=>{const late=(hostNow()-s.playAt)/1000;try{if(late>0.25)au.currentTime=late;else au.currentTime=0}catch(e){}
-      const p=au.play();if(p&&p.catch)p.catch(()=>{$('#otTap').hidden=false})};
+    const go=()=>{if(curSid!==s.sid)return;if(sentSid!==s.sid){pendPlay={sid:s.sid,go};return}const late=(hostNow()-s.playAt)/1000;
+      PL.play(late>0.25?late:0).catch(()=>{$('#otTap').hidden=false})};
     const d=s.playAt-hostNow();if(d>28000||d<-29000)return;playT=setTimeout(go,Math.max(0,d));}
 }
-$('#otTap').addEventListener('click',()=>{const s=ST&&ST.music&&ST.music.song;if(!s)return;try{au.currentTime=Math.max(0,(hostNow()-(s.playAt||hostNow()))/1000)}catch(e){}au.play().then(()=>{$('#otTap').hidden=true}).catch(()=>{})});
+$('#otTap').addEventListener('click',()=>{const s=ST&&ST.music&&ST.music.song;if(!s)return;unlockAudio();PL.play(Math.max(0,(hostNow()-(s.playAt||hostNow()))/1000)).then(()=>{$('#otTap').hidden=true}).catch(()=>{})});
 
 /* ---- online rendering ---- */
 let shownG=-1,ocSeen=false,myVote=null,voteKey='',turnKey='';
@@ -1216,11 +1280,19 @@ function rTalk(me){
     $('#otSearchSlot').hidden=!mine||!!m.song;
     $('#otNow').innerHTML=m.song?nowHTML(m.song,ST.cfg.showTitle||m.song.byId===myId)+(m.song.playAt?'':'<p class="small center" style="margin:8px 0 0">Ładuje się u wszystkich…</p>'):'';
     canNext=!done&&((!!m.song&&(mine||isHost))||(isHost&&curOff));
-    updNext();
+    updNext();updSkip();
   }
   $('#otNext').hidden=!canNext;$('#otVote').hidden=!isHost;dock('otDock',canNext||isHost);
   const vb=$('#otVote'),notDone=!!(m&&m.turn<m.order.length);vb.disabled=notDone;vb.textContent=notDone?'Głosowanie po piosenkach':'Głosowanie';
 }
+function updSkip(){
+  const m=ST&&ST.music,row=$('#otSkipRow'),sg=m&&m.song;
+  if(!sg||!sg.playAt||hostNow()>sg.playAt+SONG_MS||hostNow()<sg.playAt){row.hidden=true;return}
+  const n=ST.players.filter(p=>p.inGame&&p.online).length,need=Math.floor(n/2)+1,sk=sg.skips||[],mine=sk.includes(myId),b=$('#otSkip');
+  row.hidden=false;b.textContent=`${mine?'Pominięte':'Pomiń'} ${sk.length}/${n}`;b.setAttribute('aria-pressed',String(mine));b.disabled=mine;
+  $('#otSkipInfo').textContent=`Pomijamy przy ${need} ${plural(need,'głosie','głosach','głosach')}`;
+}
+$('#otSkip').addEventListener('click',()=>{net({t:'skip'});buzz(10)});
 function updNext(){
   const m=ST&&ST.music,b=$('#otNext');if(!m||m.turn>=m.order.length)return;
   const cur=m.order[m.turn],mine=cur===myId,curP=ST.players.find(p=>p.id===cur)||{};
@@ -1229,7 +1301,7 @@ function updNext(){
   const rem=Math.ceil((m.song.playAt+SONG_MS-hostNow())/1000);
   if(rem>0){b.disabled=true;b.textContent=`Słuchamy… ${rem} s`}else{b.disabled=false;b.textContent=mine?'Gotowe — dalej':'Następna osoba'}
 }
-setInterval(()=>{if(ST&&ST.phase==='talk'&&ST.music)updNext();if(LM&&$('#talk').classList.contains('on'))updLM()},300);
+setInterval(()=>{if(ST&&ST.phase==='talk'&&ST.music){updNext();updSkip()}if(LM&&$('#talk').classList.contains('on'))updLM()},300);
 $('#otNext').addEventListener('click',()=>net({t:'next'}));
 $('#otVote').addEventListener('click',()=>ask('Zaczynamy głosowanie?','Każdy zagłosuje na swoim telefonie.','Głosujemy',()=>hostVote()));
 $('#otGo').addEventListener('click',()=>{unlockAudio();hostTimer('go')});$('#otAdd').addEventListener('click',()=>hostTimer('add'));$('#otReset').addEventListener('click',()=>hostTimer('reset'));
