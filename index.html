@@ -395,6 +395,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
     <div class="face front"><svg viewBox="0 0 200 220" aria-hidden="true"><use href="#fig"/></svg><p>Przytrzymaj kartę</p><span class="small">Zasłoń ekran przed sąsiadem</span></div>
     <div class="face back" id="ocBack"></div>
   </div>
+  <p class="wait" id="ocWait"></p>
   <div class="dock"><div><button class="btn cy" id="ocReady" disabled>Zapamiętałem</button></div></div>
 </section>
 
@@ -432,7 +433,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
   <p class="lead" id="ovInfo"></p>
   <div class="grid" id="ovGrid"></div>
   <p class="wait" id="ovCount"></p>
-  <div class="dock" id="ovDock"><div><button class="btn ghost" id="ovBack">Dyskusja</button><button class="btn" id="ovEnd">Zakończ głosowanie</button></div></div>
+  <div class="dock" id="ovDock"><div><button class="btn ghost" id="ovBack" style="flex:1">Wróć do dyskusji</button></div></div>
 </section>
 
 <!-- ===== ONLINE VERDICT ===== -->
@@ -630,6 +631,8 @@ function holdCard(el,onSeen){
 /* ================= AUDIO ================= */
 const au=new Audio();au.preload='auto';au.setAttribute('playsinline','');
 let audioUnlocked=false,ac=null;
+const SONG_MS=+(new URLSearchParams(location.search).get('songms'))||30000;
+const waitFor=list=>list.length?'Czekamy na: '+list.map(p=>p.name).join(', '):'';
 function unlockAudio(){
   try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume&&ac.resume()}catch(e){}
   if(audioUnlocked||au.dataset.real)return;
@@ -789,6 +792,7 @@ function toTalk(){
   const music=G.mode==='music';$('#tkMusic').hidden=!music;$('#tkTips').hidden=music;
   $('#tkTimer').style.display=!music&&cfg.timer?'':'none';stopTimer();T.left=cfg.timer*1000;drawT();
   if(music){LM={order:makeOrder(aliveIdx,aliveIdx.indexOf(st),dir),turn:0,song:null};mountSearch($('#lmSlot'),lmPick);renderLM()}
+  else{LM=null;$('#toVote').disabled=false;$('#toVote').textContent='Głosowanie'}
   show('talk');
 }
 function renderLM(){
@@ -797,10 +801,15 @@ function renderLM(){
   $('#lmTurns').innerHTML=LM.order.map((i,j)=>`<span class="tchip${j<LM.turn?' done':j===LM.turn?' cur':''}">${esc(G.players[i].name)}</span>`).join('');
   $('#lmNow').innerHTML=LM.song?nowHTML(LM.song,cfg.showTitle):'';
   $('#lmSlot').hidden=done||!!LM.song;
-  $('#lmNext').hidden=done;$('#lmNext').textContent=LM.turn===LM.order.length-1?'Koniec kolejki':'Następny gracz';
+  $('#lmNext').hidden=done||!LM.song;updLM();
+  const tv=$('#toVote');tv.disabled=!done;tv.textContent=done?'Głosowanie':'Głosowanie po piosenkach';
 }
-function lmPick(t){LM.song=Object.assign({},t,{by:G.players[LM.order[LM.turn]].name});au.dataset.real='1';au.src=t.url;au.currentTime=0;au.play().catch(()=>toast('Stuknij jeszcze raz, żeby puścić'));renderLM()}
-$('#lmNext').addEventListener('click',()=>{au.pause();LM.turn++;LM.song=null;if(LM.turn<LM.order.length)mountSearch($('#lmSlot'),lmPick);renderLM()});
+function updLM(){
+  if(!LM||!LM.song)return;const b=$('#lmNext'),rem=Math.ceil((LM.song.at+SONG_MS-Date.now())/1000);
+  if(rem>0&&!au.ended){b.disabled=true;b.textContent=`Słuchamy… ${rem} s`}else{b.disabled=false;b.textContent=LM.turn===LM.order.length-1?'Koniec kolejki':'Następny gracz'}
+}
+function lmPick(t){LM.song=Object.assign({},t,{by:G.players[LM.order[LM.turn]].name,at:Date.now()});au.dataset.real='1';au.src=t.url;au.currentTime=0;au.play().catch(()=>toast('Stuknij jeszcze raz, żeby puścić'));renderLM()}
+$('#lmNext').addEventListener('click',()=>{if($('#lmNext').disabled)return;au.pause();LM.turn++;LM.song=null;if(LM.turn<LM.order.length)mountSearch($('#lmSlot'),lmPick);renderLM()});
 
 let sel=-1;
 function toVote(){stopTimer();au.pause();sel=-1;
@@ -919,7 +928,7 @@ class MQ{
   }
 }
 let mqs=[],mqActive=null,via=null,sess=0,welcomeHook=null,clientCid='';
-const VER='5';
+const VER='6';
 function diag(){const sh=u=>{try{return new URL(u).hostname.split('.').slice(-2,-1)[0]}catch(e){return '?'}};
   const m=mqs.map(x=>sh(x.url)+(x.ok?' ✓':x.ws?' …':' ✗')).join(' · ')||'serwery –';
   const p=peer?(peer.open?'P2P ✓':peer.destroyed||peer.disconnected?'P2P ✗':'P2P …'):'P2P –';
@@ -1004,7 +1013,11 @@ function hostHandle(pid,d){
         H.players.forEach(q=>q.loaded=false);clearTimeout(loadT);loadT=setTimeout(hostSchedule,6000);broadcast();
       }break}
     case 'loaded':if(m&&m.song&&d.sid===m.song.sid&&!m.song.playAt){p.loaded=true;if(H.players.filter(q=>q.inGame&&q.online).every(q=>q.loaded))hostSchedule()}break;
-    case 'next':if(H.phase==='talk'&&m&&m.turn<m.order.length&&(pid===m.order[m.turn]||pid===H.hostId))advance();break;
+    case 'next':{
+      if(H.phase!=='talk'||!m||m.turn>=m.order.length)break;
+      const cur=hp(m.order[m.turn]),played=!!(m.song&&m.song.playAt&&Date.now()>=m.song.playAt+SONG_MS-1500);
+      if((pid===m.order[m.turn]&&played)||(pid===H.hostId&&(played||!cur||!cur.online)))advance();
+      break}
     case 'vote':{
       const tg=d.target,tp=hp(tg);
       if(H.phase==='vote'&&p.inGame&&p.alive&&(tg==='skip'||(tp&&tp.inGame&&tp.alive&&tg!==pid))){
@@ -1043,7 +1056,7 @@ function hostTimer(a){const t=H.timer;if(!t)return;const now=Date.now();
   else if(a==='add'){if(t.endAt)t.endAt=Math.max(t.endAt,now)+30000;else t.left+=30000}
   else{t.endAt=null;t.left=t.total}
   broadcast()}
-function hostVote(){H.phase='vote';H.players.forEach(p=>p.vote=null);if(H.music){H.music.song=null;clearTimeout(loadT)}if(H.timer&&H.timer.endAt){H.timer.left=Math.max(0,H.timer.endAt-Date.now());H.timer.endAt=null}broadcast()}
+function hostVote(){if(H.music&&H.music.turn<H.music.order.length){toast('Najpierw każdy puszcza swoją piosenkę');return}H.phase='vote';H.players.forEach(p=>p.vote=null);if(H.music){H.music.song=null;clearTimeout(loadT)}if(H.timer&&H.timer.endAt){H.timer.left=Math.max(0,H.timer.endAt-Date.now());H.timer.endAt=null}broadcast()}
 function hostWin(){return winOf(H.players.filter(p=>p.inGame))}
 function tally(){
   const alive=H.players.filter(p=>p.inGame&&p.alive),cnt={};
@@ -1057,7 +1070,7 @@ function tally(){
   H.verdict={id:out.id,name:out.name,imp:out.imp,tally:tl,guessing:out.imp&&cfg.lastChance,guess:null,next:hostWin()};
   broadcast();
 }
-function hostJudge(hit){if(!H.verdict)return;if(hit)hostFinish('imp',true);else{H.verdict.guessing=false;H.verdict.missed=true;broadcast()}}
+function hostJudge(hit){const v=H.verdict;if(!v||!v.guessing)return;const ip=hp(v.id);if(!v.guess&&ip&&ip.online){toast('Poczekaj, aż impostor wpisze strzał');return}if(hit)hostFinish('imp',true);else{H.verdict.guessing=false;H.verdict.missed=true;broadcast()}}
 function hostAfter(){const w=H.verdict&&H.verdict.next;if(w)hostFinish(w);else{H.round++;hostTalk()}}
 function hostFinish(win,guessed){
   if(H.music){H.music.song=null}
@@ -1189,7 +1202,8 @@ function rCard(me){
   if(!myCard||myCard.g!==ST.game){back.className='face back';back.innerHTML='<div class="lbl">Rozdaję karty…</div>';}
   else if(shownG!==myCard.g){shownG=myCard.g;back.className='face back'+(myCard.imp?' imp':'');back.innerHTML=cardHTML(myCard);ocHold.reset();ocSeen=false}
   const inG=ST.players.filter(p=>p.inGame&&p.online),rd=inG.filter(p=>p.ready).length,b=$('#ocReady');
-  if(me.ready){b.disabled=true;b.textContent=`Czekamy na resztę ${rd}/${inG.length}`}else{b.disabled=!ocSeen;b.textContent=ocSeen?'Zapamiętałem':'Najpierw przytrzymaj kartę'}
+  if(me.ready){b.disabled=true;b.textContent=`Gotowe ✓ — oczekiwanie (${rd}/${inG.length})`}else{b.disabled=!ocSeen;b.textContent=ocSeen?'Zapamiętałem':'Najpierw przytrzymaj kartę'}
+  $('#ocWait').textContent=me.ready?waitFor(inG.filter(p=>!p.ready)):'';
 }
 $('#ocReady').addEventListener('click',()=>{unlockAudio();net({t:'ready'})});
 function drawOT(){const t=ST&&ST.timer;if(!t)return;const l=Math.max(0,t.endAt?t.endAt-hostNow():t.left);drawRing($('#oringFg'),$('#oring'),$('#otLeft'),l,t.total);$('#otGo').textContent=t.endAt?'Pauza':(l<=0?'Koniec!':'Start')}
@@ -1203,16 +1217,27 @@ function rTalk(me){
   else{
     const done=m.turn>=m.order.length,cur=m.order[m.turn],mine=!done&&cur===myId;
     $('#otTurns').innerHTML=m.order.map((id,j)=>`<span class="tchip${j<m.turn?' done':j===m.turn?' cur':''}">${esc(nm(id))}</span>`).join('');
-    $('#otHead').textContent=done?'Wszyscy zagrali! Gadajcie, kto ściemniał.':mine?(m.song?'Leci twoja piosenka':'Twoja kolej! Znajdź piosenkę'):`${nm(cur)} ${m.song?'puszcza piosenkę':'szuka piosenki…'}`;
+    const curP=ST.players.find(p=>p.id===cur)||{},curOff=!done&&!curP.online;
+    $('#otHead').textContent=done?'Wszyscy zagrali! Gadajcie, kto ściemniał.':curOff?`${nm(cur)} się rozłączył${isHost?' — możesz go pominąć':'. Czekamy na hosta…'}`:mine?(m.song?'Leci twoja piosenka':'Twoja kolej! Znajdź piosenkę'):m.song?`Słuchamy piosenki od: ${nm(cur)}`:`Oczekiwanie… ${nm(cur)} wybiera piosenkę`;
     const k=ST.game+':'+ST.round+':'+m.turn;
     if(mine&&turnKey!==k){turnKey=k;mountSearch($('#otSearchSlot'),t=>{net({t:'pick',track:t});toast('Wysłane! Ładuje się u wszystkich…')})}
     $('#otSearchSlot').hidden=!mine||!!m.song;
     $('#otNow').innerHTML=m.song?nowHTML(m.song,ST.cfg.showTitle||m.song.byId===myId)+(m.song.playAt?'':'<p class="small center" style="margin:8px 0 0">Ładuje się u wszystkich…</p>'):'';
-    canNext=!done&&(isHost||(mine&&!!m.song));
-    $('#otNext').textContent=mine?'Gotowe — dalej':'Następna osoba';
+    canNext=!done&&((!!m.song&&(mine||isHost))||(isHost&&curOff));
+    updNext();
   }
   $('#otNext').hidden=!canNext;$('#otVote').hidden=!isHost;dock('otDock',canNext||isHost);
+  const vb=$('#otVote'),notDone=!!(m&&m.turn<m.order.length);vb.disabled=notDone;vb.textContent=notDone?'Głosowanie po piosenkach':'Głosowanie';
 }
+function updNext(){
+  const m=ST&&ST.music,b=$('#otNext');if(!m||m.turn>=m.order.length)return;
+  const cur=m.order[m.turn],mine=cur===myId,curP=ST.players.find(p=>p.id===cur)||{};
+  if(!curP.online&&isHost&&!(m.song&&m.song.playAt)){b.disabled=false;b.textContent='Pomiń (rozłączony)';return}
+  if(!m.song||!m.song.playAt){b.disabled=true;b.textContent='Ładowanie piosenki…';return}
+  const rem=Math.ceil((m.song.playAt+SONG_MS-hostNow())/1000);
+  if(rem>0){b.disabled=true;b.textContent=`Słuchamy… ${rem} s`}else{b.disabled=false;b.textContent=mine?'Gotowe — dalej':'Następna osoba'}
+}
+setInterval(()=>{if(ST&&ST.phase==='talk'&&ST.music)updNext();if(LM&&$('#talk').classList.contains('on'))updLM()},300);
 $('#otNext').addEventListener('click',()=>net({t:'next'}));
 $('#otVote').addEventListener('click',()=>ask('Zaczynamy głosowanie?','Każdy zagłosuje na swoim telefonie.','Głosujemy',()=>hostVote()));
 $('#otGo').addEventListener('click',()=>{unlockAudio();hostTimer('go')});$('#otAdd').addEventListener('click',()=>hostTimer('add'));$('#otReset').addEventListener('click',()=>hostTimer('reset'));
@@ -1221,11 +1246,10 @@ function rVote(me){
   const alive=ST.players.filter(p=>p.inGame&&p.alive),can=me.alive;
   $('#ovGrid').innerHTML=can?alive.filter(p=>p.id!==myId).map(p=>`<button class="pl" data-v="${esc(p.id)}" aria-pressed="${myVote===p.id}">${esc(p.name)}</button>`).join('')+`<button class="pl skip" data-v="skip" aria-pressed="${myVote==='skip'}">Pomijam</button>`:'';
   $('#ovInfo').textContent=can?(me.voted?'Głos oddany. Możesz go jeszcze zmienić.':'Stuknij osobę, na którą głosujesz.'):'Wyleciałeś — możesz tylko patrzeć.';
-  const on=alive.filter(p=>p.online);$('#ovCount').textContent=`Zagłosowało ${on.filter(p=>p.voted).length}/${on.length}`;
+  const on=alive.filter(p=>p.online),left=on.filter(p=>!p.voted);$('#ovCount').textContent=`Zagłosowało ${on.length-left.length}/${on.length}`+(left.length?` · ${waitFor(left)}`:'');
   dock('ovDock',isHost);
 }
 $('#ovGrid').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;myVote=b.dataset.v;net({t:'vote',target:myVote});buzz(10);$$('#ovGrid .pl').forEach(x=>x.setAttribute('aria-pressed',x===b))});
-$('#ovEnd').addEventListener('click',()=>ask('Zakończyć głosowanie?','Liczymy głosy, które już padły.','Licz głosy',()=>tally()));
 $('#ovBack').addEventListener('click',()=>{H.phase='talk';broadcast()});
 let lastVerdictKey='';
 function rVerdict(me){
@@ -1239,11 +1263,12 @@ function rVerdict(me){
     const iAm=v.id===myId;
     $('#ovdForm').hidden=!(iAm&&v.guessing&&!v.guess);
     $('#ovdGuessBody').innerHTML=v.guess?`<p class="small" style="margin:6px 0 0">Strzał: <b style="color:var(--ink);font-size:18px">„${esc(v.guess)}”</b>${v.missed?' — <b style="color:var(--red)">pudło!</b>':''}</p>`:v.missed?'<p class="small">Pudło!</p>':iAm?'<p class="small" style="margin:6px 0 0">Zgadnij hasło. Trafisz — wygrywasz!</p>':`<p class="small" style="margin:6px 0 0">${esc(v.name)} próbuje zgadnąć hasło…</p>`;
-    $('#ovdJudge').hidden=!(isHost&&v.guessing);
+    const ipOn=(ST.players.find(p=>p.id===v.id)||{}).online;
+    $('#ovdJudge').hidden=!(isHost&&v.guessing&&(v.guess||!ipOn));
   }
   const blocked=v.guessing;
   dock('ovdDock',isHost&&!blocked);$('#ovdNext').textContent=v.next?'Zobacz wynik':'Kolejna runda';
-  $('#ovdWait').textContent=isHost?'':blocked?'':'Czekamy na hosta…';
+  $('#ovdWait').textContent=blocked?(!v.guess?(v.id===myId?'':`Oczekiwanie… ${v.name} wpisuje hasło`):(isHost?'':'Oczekiwanie… host ocenia strzał')):(isHost?'':'Czekamy na hosta…');
 }
 $('#ovdForm').addEventListener('submit',e=>{e.preventDefault();const t=$('#ovdIn').value.trim();if(!t)return;net({t:'guess',text:t});$('#ovdIn').value='';$('#ovdIn').blur()});
 $('#ojYes').addEventListener('click',()=>hostJudge(true));$('#ojNo').addEventListener('click',()=>hostJudge(false));
