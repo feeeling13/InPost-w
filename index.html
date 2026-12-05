@@ -215,6 +215,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
   <button class="opt" id="goLocal"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><div><b>Jeden telefon</b><span>Podajecie sobie telefon z rąk do rąk, bez internetu</span></div></button>
   <button class="opt" id="goResume" hidden><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><div><b>Wróć do lobby <span id="resumeCode" style="display:inline;color:var(--cy)"></span></b><span>Twoje lobby wciąż czeka</span></div></button>
   <div class="foot"><button class="link" data-open="mHow">Jak grać?</button><button class="link" data-open="mScore">Tabela punktów</button></div>
+  <p class="small center" id="verTag" style="opacity:.5;margin:4px 0 0"></p>
 </section>
 
 <!-- ===== LOCAL SETUP ===== -->
@@ -360,6 +361,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
       <input id="jCode" class="codein" maxlength="4" placeholder="ABCD" autocapitalize="characters" style="margin-top:8px" enterkeyhint="go">
     </div>
     <p class="wait" id="jStatus"></p>
+    <p class="small center" id="jDiag"></p>
     <button type="submit" hidden></button>
   </form>
   <div class="dock"><div><button class="btn" id="jGo">Wbijam</button></div></div>
@@ -372,6 +374,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
     <div class="small">Kod lobby — ziomki wpisują go u siebie</div>
     <div class="codebig" id="lobCode">----</div>
     <div class="row" style="justify-content:center"><button class="link" id="lobShare">Wyślij link zaproszenia</button></div>
+    <p class="small" id="lobDiag" style="margin:2px 0 6px;opacity:.75"></p>
     <p class="small" id="lobHostTip" style="margin:4px 0 0">Nie zamykaj tej karty i nie blokuj ekranu — twój telefon robi za serwer gry. Kod wyślij przyciskiem wyżej i wracaj.</p>
   </div>
   <div class="card">
@@ -852,7 +855,7 @@ const genCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(4)),b=>'ABCDE
 
 /* ---- join screen ---- */
 let jMode='join';
-function openJoin(mode){jMode=mode;$('#jName').value=S.get('myname','');$('#jStatus').textContent='';
+function openJoin(mode){jMode=mode;$('#jName').value=S.get('myname','');$('#jStatus').textContent='';$('#jDiag').textContent='';
   $('#jTitle').textContent=mode==='host'?'Nowe lobby':'Dołącz';$('#jHead').textContent=mode==='host'?'Zakładasz lobby':'Wbijasz do lobby';
   $('#jCodeBox').hidden=mode==='host';$('#jGo').textContent=mode==='host'?'Stwórz lobby':'Wbijam';$('#jGo').disabled=false;show('join');
   setTimeout(()=>{(mode==='join'&&$('#jName').value?$('#jCode'):$('#jName')).focus()},300)}
@@ -874,7 +877,7 @@ $('#jGo').addEventListener('click',async()=>{
 
 /* ---- MQTT relay: wiadomości przez publiczny broker (przechodzi przez każdy NAT), P2P jako zapas ---- */
 const te=new TextEncoder(),td=new TextDecoder();
-const BROKERS=QS.get('mq')?[QS.get('mq')]:['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const BROKERS=QS.get('mq')?[QS.get('mq')]:['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'];
 const TOP=c=>'impgra/v1/'+String(c).toUpperCase();
 const cat=(...a)=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let i=0;a.forEach(x=>{o.set(x,i);i+=x.length});return o};
 const mstr=s=>{const b=te.encode(s);return cat(new Uint8Array([b.length>>8,b.length&255]),b)};
@@ -916,6 +919,12 @@ class MQ{
   }
 }
 let mqs=[],mqActive=null,via=null,sess=0,welcomeHook=null,clientCid='';
+const VER='5';
+function diag(){const sh=u=>{try{return new URL(u).hostname.split('.').slice(-2,-1)[0]}catch(e){return '?'}};
+  const m=mqs.map(x=>sh(x.url)+(x.ok?' ✓':x.ws?' …':' ✗')).join(' · ')||'serwery –';
+  const p=peer?(peer.open?'P2P ✓':peer.destroyed||peer.disconnected?'P2P ✗':'P2P …'):'P2P –';
+  return `${m} · ${p}${via?' · przez '+(via==='mq'?'serwer':'P2P'):''} · v${VER}`}
+setInterval(()=>{const on=$('.screen.on');if(!on)return;if(on.id==='join'&&welcomeHook)$('#jDiag').textContent=diag();if(on.id==='lobby')$('#lobDiag').textContent=diag()},700);
 const mqConns=new Map();
 function stopTransports(){mqs.forEach(m=>m.close());mqs=[];mqConns.clear();mqActive=null;const pr=peer;peer=null;conn=null;try{pr&&pr.destroy()}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'||!online&&!welcomeHook)return;mqs.forEach(m=>m.kick());if(peer&&!peer.destroyed&&peer.disconnected)try{peer.reconnect()}catch(e){}});
@@ -934,7 +943,7 @@ function hostCreate(name,restore){
       const me=hp(myKey);if(me&&me.inGame)sendCard(me);
       wake(true);broadcast();res();
     };
-    const to=setTimeout(()=>{if(!started&&sess===my){stopTransports();rej(new Error('timeout'))}},12000);
+    const to=setTimeout(()=>{if(!started&&sess===my){$('#jDiag').textContent=diag();stopTransports();rej(new Error('timeout'))}},12000);
     mqs=BROKERS.map(u=>{const m=new MQ(u);m.sub(TOP(code)+'/h');m.on('up',start);
       m.on('msg',(t,d)=>{if(sess!==my||!d||typeof d.from!=='string'||!d.m)return;const cid=d.from.slice(0,24);let c=mqConns.get(cid);
         if(!c){c={open:true,_mq:m,_cid:cid,send(x){return this._mq.pub(TOP(code)+'/c/'+this._cid,x)},close(){this.open=false}};mqConns.set(cid,c)}
@@ -1069,7 +1078,7 @@ function clientJoin(code,name){
     stopTransports();const my=++sess;joinCode=code;joinName=name;via=null;clientCid='c'+rid(12);p2pNoLobby=false;
     let done=false;
     const status=t=>{if(!done)$('#jStatus').textContent=t};
-    const finish=err=>{if(done)return;done=true;clearTimeout(t1);clearTimeout(t2);welcomeHook=null;if(err){stopTransports();rej(err)}else res()};
+    const finish=err=>{if(done)return;done=true;clearTimeout(t1);clearTimeout(t2);welcomeHook=null;if(err){$('#jDiag').textContent=diag();stopTransports();rej(err)}else res()};
     welcomeHook=()=>finish();
     status('Łączę z serwerem…');
     mqs=BROKERS.map(u=>{const m=new MQ(u);m.sub(TOP(code)+'/c/'+clientCid);
@@ -1259,7 +1268,7 @@ try{
   add('manifest','data:application/manifest+json,'+encodeURIComponent(JSON.stringify(man)));
 }catch(e){}
 
-renderSetup();renderHome();
+renderSetup();renderHome();$('#verTag').textContent='wersja '+VER;
 const hc=(location.hash||'').slice(1).toUpperCase();
 if(/^[A-Z]{4}$/.test(hc)){openJoin('join');$('#jCode').value=hc}
 }
