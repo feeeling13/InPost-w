@@ -178,6 +178,14 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
 .tchip.cur{background:var(--cy);color:#06272b;font-weight:700}.tchip.done{opacity:.4}
 .tap{width:100%;margin-top:12px;min-height:56px;border-radius:16px;background:#ffb020;color:#2a1600;font-weight:900;font-size:17px}
 .wait{text-align:center;color:var(--mute);margin-top:14px}
+.gfab{position:fixed;right:14px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:15;padding:10px 16px;min-height:44px;border-radius:999px;background:#2a0b14;border:1px solid var(--red);color:#ffd5dc;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.gov{position:fixed;inset:0;z-index:18;background:rgba(5,1,3,.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px}
+.gov[hidden]{display:none}
+.gov .sheet{border-radius:24px;text-align:center;padding:22px 18px}
+.gtxt{font-size:clamp(26px,8vw,36px);font-weight:900;margin:6px 0;word-break:break-word;color:var(--ink)}
+.gbtns{display:flex;gap:10px;margin-top:14px}.gbtns .btn{flex:1}
+.gbtns[hidden]{display:none}
+.gbar{display:flex;justify-content:center;gap:16px;margin-top:12px;font-weight:700}
 .vol{display:flex;align-items:center;gap:10px;margin-top:12px}
 .vol svg{width:24px;height:24px;flex:none;fill:none;stroke:var(--mute);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .vol input{flex:1;accent-color:var(--cy);height:36px;padding:0;border:0;background:none}
@@ -313,6 +321,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
     <div id="lmSlot" style="margin-top:12px"></div>
     <button class="btn cy" id="lmNext" style="width:100%;margin-top:14px">Następny gracz</button>
   </div>
+  <div class="foot"><button class="link" id="tkGuess">🎯 Impostor chce zgadnąć hasło</button></div>
   <div class="dock"><div><button class="btn" id="toVote">Głosowanie</button></div></div>
 </section>
 
@@ -322,7 +331,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
   <h2>Kogo wyrzucacie?</h2>
   <p class="lead">Policzcie głosy i zaznaczcie osobę, która wylatuje.</p>
   <div class="grid" id="vGrid"></div>
-  <div class="foot"><button class="link" id="vBack">Wróć do dyskusji</button><button class="link" id="vReveal">Odkryj karty</button></div>
+  <div class="foot"><button class="link" id="vBack">Wróć do dyskusji</button><button class="link" id="vReveal">Odkryj karty</button><button class="link" id="vGuess">🎯 Impostor zgaduje</button></div>
   <div class="dock"><div><button class="btn" id="vEject" disabled>Wybierz gracza</button></div></div>
 </section>
 
@@ -458,7 +467,7 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
       <div class="label">Ostatnia szansa!</div>
       <div id="ovdGuessBody"></div>
       <form id="ovdForm" hidden style="margin-top:10px"><div class="sform"><input id="ovdIn" maxlength="40" placeholder="Twoim zdaniem hasło to…" enterkeyhint="send"><button type="submit">Strzelam</button></div></form>
-      <div class="row" id="ovdJudge" style="margin-top:12px" hidden><button class="btn ghost" id="ojNo" style="flex:1">Pudło</button><button class="btn" id="ojYes">Trafił!</button></div>
+      <div class="row" id="ovdJudge" style="margin-top:12px" hidden><button class="btn ghost" id="ojNo" style="flex:1">Pomiń strzał (rozłączony)</button><button class="btn" id="ojYes" hidden>Trafił!</button></div>
     </div>
   </div>
   <p class="wait" id="ovdWait"></p>
@@ -531,6 +540,30 @@ h2{font-size:32px;line-height:1.08;margin:0;font-weight:900;text-wrap:balance}
   <div class="sres" id="sRes"></div>
 </div>
 
+<button class="gfab" id="oGuessBtn" hidden>🎯 Znam hasło!</button>
+<div class="gov" id="ogs" hidden><div class="sheet">
+  <div class="label" id="ogsLbl">Impostor zgaduje!</div>
+  <h3 id="ogsWho" style="margin-top:4px"></h3>
+  <div class="gtxt" id="ogsTxt"></div>
+  <p class="small" id="ogsMine" style="margin:0"></p>
+  <div class="gbtns" id="ogsBtns"><button class="btn ghost" id="ogsNo">Pudło</button><button class="btn" id="ogsYes">Trafił!</button></div>
+  <div class="gbar" id="ogsBar"></div>
+  <p class="small" id="ogsRule" style="margin:8px 0 0"></p>
+  <p class="wait" id="ogsWait"></p>
+</div></div>
+<div class="modal" id="mOg"><div class="sheet">
+  <h3>Znasz hasło?</h3>
+  <p class="small">Wpisz, jakie jest twoim zdaniem hasło. Wszyscy zobaczą twój strzał, a załoga zagłosuje, czy to trafienie. Trafienie — wygrywasz rundę. Pudło — odpadasz z gry.</p>
+  <form id="ogForm" class="sform" autocomplete="off" style="margin-top:10px"><input id="ogIn" maxlength="40" placeholder="Hasło to…" enterkeyhint="send"><button type="submit">Strzelam</button></form>
+  <button class="btn ghost" data-close style="width:100%;margin-top:12px">Jednak nie</button>
+</div></div>
+<div class="modal" id="mLg"><div class="sheet">
+  <h3>Impostor zgaduje hasło</h3>
+  <p class="small" id="lgP"></p>
+  <div class="gbtns" id="lgBtns"><button class="btn ghost" id="lgNo">Pudło</button><button class="btn" id="lgYes">Trafił!</button></div>
+  <div class="grid" id="lgGrid" hidden style="margin-top:12px"></div>
+  <button class="btn ghost" data-close style="width:100%;margin-top:12px">Anuluj</button>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <!--PEERJS-->
@@ -887,20 +920,34 @@ function verdict(p){
   show('verdict');
 }
 $('#vdNext').addEventListener('click',()=>nextAct&&nextAct());
-function fillResult(pre,win,guessed,word,cat,imps){
+function fillResult(pre,win,guessed,word,cat,imps,note){
+  const ex=note?note+' ':(guessed?'Hasło odgadnięte w ostatniej chwili! ':'');
   $('#'+pre+'Banner').className='banner '+(win||'none');
   $('#'+pre+'Title').textContent=win==='crew'?'Wygrywa załoga!':win==='imp'?(imps.length>1?'Wygrywają impostorzy!':'Wygrywa impostor!'):'Karty na stół';
-  $('#'+pre+'Sub').textContent=win==='crew'?'Każdy z załogi +1 pkt':win==='imp'?(guessed?'Hasło odgadnięte w ostatniej chwili! ':'')+'Impostor +2 pkt':'Bez punktów tym razem';
+  $('#'+pre+'Sub').textContent=win==='crew'?ex+'Każdy z załogi +1 pkt':win==='imp'?ex+'Impostor +2 pkt':'Bez punktów tym razem';
   $('#'+pre+'Word').textContent=word;$('#'+pre+'Cat').textContent=cat;
   $('#'+pre+'ImpL').textContent=imps.length>1?'Impostorzy':'Impostor';$('#'+pre+'Imps').textContent=imps.join(', ');
 }
-function finish(win,guessed){
+function finish(win,guessed,note){
   stopTimer();PL.stop();
-  fillResult('rs',win,guessed,G.word,G.cat,G.players.filter(p=>p.imp).map(p=>p.name));
+  fillResult('rs',win,guessed,G.word,G.cat,G.players.filter(p=>p.imp).map(p=>p.name),note);
   if(win)addScores(G.players,win);
   buzz(win?[80,60,80,60,200]:40);show('result');
 }
 $('#rsAgain').addEventListener('click',startGame);
+/* local: impostor guesses anytime */
+const closeM=id=>$('#'+id).classList.remove('on');
+function openLg(){if(!G)return;$('#lgGrid').hidden=true;$('#lgBtns').hidden=false;$('#lgP').textContent='Niech impostor powie na głos, jakie jest jego zdaniem hasło. Załoga decyduje: trafił? Pudło = impostor odpada.';openM('mLg')}
+$('#tkGuess').addEventListener('click',openLg);$('#vGuess').addEventListener('click',openLg);
+$('#lgYes').addEventListener('click',()=>{closeM('mLg');finish('imp',true,'Impostor odgadł hasło!')});
+$('#lgNo').addEventListener('click',()=>{const ai=G.players.filter(p=>p.alive&&p.imp);
+  if(ai.length<=1){if(ai[0])ai[0].alive=false;closeM('mLg');finish(winOf(G.players)||'crew',false,'Impostor spudłował i odpada!');return}
+  $('#lgBtns').hidden=true;$('#lgP').textContent='Pudło! Kto zgadywał? Ta osoba odpada z gry.';
+  $('#lgGrid').innerHTML=G.players.map((p,i)=>p.alive?`<button class="pl" data-lg="${i}">${esc(p.name)}</button>`:'').join('');$('#lgGrid').hidden=false});
+$('#lgGrid').addEventListener('click',e=>{const b=e.target.closest('[data-lg]');if(!b)return;const p=G.players[+b.dataset.lg];closeM('mLg');
+  if(!p.imp){toast(p.name+' nie jest impostorem!');return}
+  p.alive=false;const w=winOf(G.players);if(w){finish(w,false,p.name+' — pudło!');return}
+  buzz([60,40,60]);toast(p.name+' — pudło! Odpada z gry.');if($('#vote').classList.contains('on'))toVote()});
 $('#rsMenu').addEventListener('click',()=>{wake(false);renderSetup();show('setup')});
 
 /* ================= ONLINE (PeerJS P2P, telefon hosta = serwer) ================= */
@@ -978,7 +1025,7 @@ class MQ{
   }
 }
 let mqs=[],mqActive=null,via=null,sess=0,welcomeHook=null,clientCid='';
-const VER='7';
+const VER='8';
 function diag(){const sh=u=>{try{return new URL(u).hostname.split('.').slice(-2,-1)[0]}catch(e){return '?'}};
   const m=mqs.map(x=>sh(x.url)+(x.ok?' ✓':x.ws?' …':' ✗')).join(' · ')||'serwery –';
   const p=peer?(peer.open?'P2P ✓':peer.destroyed||peer.disconnected?'P2P ✗':'P2P …'):'P2P –';
@@ -1025,7 +1072,24 @@ function sendTo(id,msg){if(id===myId){setTimeout(()=>recv(msg),0);return}const c
 function pub(){return{code:H.code,phase:H.phase,round:H.round,game:H.game,host:H.hostId,
   cfg:{mode:cfg.mode,imps:cfg.imps,chaos:cfg.chaos,hint:cfg.hint,timer:cfg.timer,showTitle:cfg.showTitle,lastChance:cfg.lastChance,ncat:cfg[selKey()].length,know:cfg.know},
   players:H.players.map(p=>({id:p.id,name:p.name,online:p.online,inGame:p.inGame,alive:p.alive,ready:p.ready,voted:p.vote!=null})),
-  starter:H.starter,dir:H.dir,timer:H.timer,music:H.music,verdict:H.verdict,result:H.result}}
+  starter:H.starter,dir:H.dir,timer:H.timer,music:H.music,verdict:H.verdict,result:H.result,gs:pubGs(),note:H.note||null}}
+function pubGs(){const g=H.gs;if(!g)return null;const vs=gsVoters(),ids=vs.map(q=>q.id),vt=[...g.yes,...g.no];
+  return{id:g.id,name:g.name,text:g.text,from:g.from,y:g.yes.filter(i=>ids.includes(i)).length,n:g.no.filter(i=>ids.includes(i)).length,nv:vs.length,voted:vt,wait:vs.filter(q=>!vt.includes(q.id)).map(q=>q.name)}}
+function gsVoters(){return H.players.filter(q=>q.inGame&&!q.imp&&q.online)}
+function startGs(p,text,from){const t=H.timer,run=!!(H.phase==='talk'&&t&&t.endAt);if(run){t.left=Math.max(0,t.endAt-Date.now());t.endAt=null}
+  H.gs={id:p.id,name:p.name,text,from,yes:[],no:[],tRun:run};gsCheck()}
+function gsCheck(){const g=H.gs;if(!g)return;const ids=gsVoters().map(q=>q.id),nv=ids.length,y=g.yes.filter(i=>ids.includes(i)).length,n=g.no.filter(i=>ids.includes(i)).length;
+  if(nv&&y*2>nv)gsResolve(true);else if(nv&&n*2>=nv)gsResolve(false);else broadcast()}
+function gsResolve(hit){const g=H.gs;if(!g)return;H.gs=null;const p=hp(g.id);
+  if(hit){hostFinish('imp',true,`${g.name} — trafienie! Hasło „${g.text}” odgadnięte!`);return}
+  if(g.from==='last'){if(H.verdict){H.verdict.guessing=false;H.verdict.missed=true}broadcast();return}
+  if(p){p.alive=false;p.vote=null;H.players.forEach(q=>{if(q.vote===p.id)q.vote=null})}
+  const w=hostWin();if(w){hostFinish(w,false,`${g.name} — strzał „${g.text}” to pudło!`);return}
+  H.note={k:rid(5),text:`${g.name} — strzał „${g.text}” to pudło! Odpada z gry.`};
+  if(H.phase==='verdict'&&H.verdict)H.verdict.next=null;
+  if(g.tRun&&H.timer&&H.phase==='talk')H.timer.endAt=Date.now()+H.timer.left;
+  const m=H.music;if(H.phase==='talk'&&m&&m.turn<m.order.length&&m.order[m.turn]===g.id){advance();return}
+  broadcast();if(H.phase==='vote')recheck()}
 function broadcast(){if(!H)return;const s=pub();H.players.forEach(p=>{if(p.online)sendTo(p.id,{t:'state',s})});SS.set('host',{H,cfg,name:H.name})}
 function uniqName(n,selfId){let name=n,i=2;while(H.players.some(p=>p.id!==selfId&&p.name.toLowerCase()===name.toLowerCase()))name=n+' '+(i++);return name}
 function hostRecv(c,d){
@@ -1045,6 +1109,7 @@ function hostRecv(c,d){
 function hostClose(c){const id=c._pid;if(!id||hostConns.get(id)!==c)return;hostConns.delete(id);const p=hp(id);if(p){p.online=false;recheck();broadcast()}}
 setInterval(()=>{if(!isHost||!H)return;const now=Date.now();let ch=false;H.players.forEach(p=>{if(p.id!==H.hostId&&p.online&&now-(p.seen||0)>15000){p.online=false;ch=true}});if(ch){recheck();broadcast()}},5000);
 function recheck(){
+  if(H.gs){gsCheck();return}
   if(H.phase==='reveal'&&H.players.filter(p=>p.inGame&&p.online).every(p=>p.ready))hostTalk();
   else if(H.phase==='vote'){const a=H.players.filter(p=>p.inGame&&p.alive&&p.online);if(a.length&&a.every(p=>p.vote!=null))tally()}
   else if(H.phase==='talk'&&H.music&&H.music.song&&!H.music.song.playAt&&H.players.filter(p=>p.inGame&&p.online).every(p=>p.loaded))hostSchedule();
@@ -1053,6 +1118,7 @@ function hostHandle(pid,d){
   const p=hp(pid);if(!p)return;p.seen=Date.now();
   if(!p.online&&(pid===myId||hostConns.get(pid))){p.online=true;broadcast()}
   const m=H.music;
+  if(H.gs&&['pick','skip','next','vote'].includes(d.t))return;
   switch(d.t){
     case 'ping':sendTo(pid,{t:'pong',c:d.c,h:Date.now()});break;
     case 'ready':if(H.phase==='reveal'&&p.inGame){p.ready=true;if(!H.players.filter(q=>q.inGame&&q.online).every(q=>q.ready))broadcast();else hostTalk()}break;
@@ -1080,13 +1146,18 @@ function hostHandle(pid,d){
       if(H.phase==='vote'&&p.inGame&&p.alive&&(tg==='skip'||(tp&&tp.inGame&&tp.alive&&tg!==pid))){
         p.vote=tg;const a=H.players.filter(q=>q.inGame&&q.alive&&q.online);if(a.every(q=>q.vote!=null))tally();else broadcast()}
       break}
-    case 'guess':if(H.phase==='verdict'&&H.verdict&&H.verdict.id===pid&&H.verdict.guessing&&!H.verdict.guess){H.verdict.guess=String(d.text||'').trim().slice(0,40)||'…';broadcast()}break;
+    case 'guess':{
+      const text=String(d.text||'').trim().slice(0,40),v=H.verdict;if(!text||H.gs||!p.inGame||!p.imp)break;
+      if(H.phase==='verdict'&&v&&v.guessing){if(v.id===pid&&!v.guess){v.guess=text;startGs(p,text,'last')}break}
+      if(p.alive&&['talk','vote','verdict'].includes(H.phase))startGs(p,text,H.phase);
+      break}
+    case 'gvote':{const g=H.gs;if(!g||!p.inGame||p.imp||g.yes.includes(pid)||g.no.includes(pid))break;(d.hit?g.yes:g.no).push(pid);gsCheck();break}
     case 'bye':hostConns.delete(pid);if(H.phase==='lobby')H.players=H.players.filter(q=>q.id!==pid);else p.online=false;recheck();broadcast();break;
   }
 }
 let loadT=0;
 function hostSchedule(){clearTimeout(loadT);const s=H&&H.music&&H.music.song;if(s&&!s.playAt){s.playAt=Date.now()+1500;broadcast()}}
-function advance(){const m=H.music;m.song=null;clearTimeout(loadT);do{m.turn++}while(m.turn<m.order.length&&!(hp(m.order[m.turn])||{}).online);broadcast()}
+function advance(){const m=H.music;m.song=null;clearTimeout(loadT);do{m.turn++}while(m.turn<m.order.length&&!((q=>q&&q.online&&q.alive)(hp(m.order[m.turn]))));broadcast()}
 function hostStart(){
   const n=H.players.filter(p=>p.online).length;
   if(n<3){toast('Potrzeba minimum 3 graczy');return}
@@ -1095,7 +1166,7 @@ function hostStart(){
   const m=maxImpsN(n),k=cfg.chaos?1+Math.floor(Math.random()*m):Math.min(cfg.imps,m);
   const ids=shuffle(H.players.map(p=>p.id)).slice(0,k);
   H.players.forEach(p=>Object.assign(p,{inGame:true,alive:true,imp:ids.includes(p.id),ready:false,vote:null,loaded:false}));
-  Object.assign(H,{phase:'reveal',round:1,game:H.game+1,cat:w.cat,word:w.word,hint:w.hint,k,verdict:null,result:null,music:null,timer:null,starter:null});
+  Object.assign(H,{phase:'reveal',round:1,game:H.game+1,cat:w.cat,word:w.word,hint:w.hint,k,verdict:null,result:null,music:null,timer:null,starter:null,gs:null,note:null});
   H.players.forEach(sendCard);broadcast();
 }
 function cardFor(p){return{g:H.game,imp:p.imp,word:p.imp?null:H.word,cat:p.imp?null:H.cat,hint:p.imp?hintFor(H):null,know:cfg.know,others:cfg.know&&p.imp?H.players.filter(q=>q.imp&&q.id!==p.id).map(q=>q.name):[],k:H.k,music:cfg.mode==='music'}}
@@ -1108,12 +1179,12 @@ function hostTalk(){
   H.music=cfg.mode==='music'?{order:makeOrder(alive.map(p=>p.id),alive.indexOf(st),H.dir),turn:0,song:null}:null;
   broadcast();
 }
-function hostTimer(a){const t=H.timer;if(!t)return;const now=Date.now();
+function hostTimer(a){const t=H.timer;if(!t||H.gs)return;const now=Date.now();
   if(a==='go'){if(t.endAt){t.left=Math.max(0,t.endAt-now);t.endAt=null}else if(t.left>0)t.endAt=now+t.left}
   else if(a==='add'){if(t.endAt)t.endAt=Math.max(t.endAt,now)+30000;else t.left+=30000}
   else{t.endAt=null;t.left=t.total}
   broadcast()}
-function hostVote(){if(H.music&&H.music.turn<H.music.order.length){toast('Najpierw każdy puszcza swoją piosenkę');return}H.phase='vote';H.players.forEach(p=>p.vote=null);if(H.music){H.music.song=null;clearTimeout(loadT)}if(H.timer&&H.timer.endAt){H.timer.left=Math.max(0,H.timer.endAt-Date.now());H.timer.endAt=null}broadcast()}
+function hostVote(){if(H.gs)return;if(H.music&&H.music.turn<H.music.order.length){toast('Najpierw każdy puszcza swoją piosenkę');return}H.phase='vote';H.players.forEach(p=>p.vote=null);if(H.music){H.music.song=null;clearTimeout(loadT)}if(H.timer&&H.timer.endAt){H.timer.left=Math.max(0,H.timer.endAt-Date.now());H.timer.endAt=null}broadcast()}
 function hostWin(){return winOf(H.players.filter(p=>p.inGame))}
 function tally(){
   const alive=H.players.filter(p=>p.inGame&&p.alive),cnt={};
@@ -1128,14 +1199,14 @@ function tally(){
   broadcast();
 }
 function hostJudge(hit){const v=H.verdict;if(!v||!v.guessing)return;const ip=hp(v.id);if(!v.guess&&ip&&ip.online){toast('Poczekaj, aż impostor wpisze strzał');return}if(hit)hostFinish('imp',true);else{H.verdict.guessing=false;H.verdict.missed=true;broadcast()}}
-function hostAfter(){const w=H.verdict&&H.verdict.next;if(w)hostFinish(w);else{H.round++;hostTalk()}}
-function hostFinish(win,guessed){
-  if(H.music){H.music.song=null}
+function hostAfter(){if(H.gs)return;const w=H.verdict&&H.verdict.next;if(w)hostFinish(w);else{H.round++;hostTalk()}}
+function hostFinish(win,guessed,note){
+  H.gs=null;if(H.music){H.music.song=null}
   const pl=H.players.filter(p=>p.inGame),sc=win?addScores(pl,win):S.get('scores',{});
-  H.result={win,guessed:!!guessed,word:H.word,cat:H.cat,imps:pl.filter(p=>p.imp).map(p=>p.name),scores:H.players.map(p=>[p.name,sc[p.name]||0]).sort((a,b)=>b[1]-a[1])};
+  H.result={win,guessed:!!guessed,note:note||null,word:H.word,cat:H.cat,imps:pl.filter(p=>p.imp).map(p=>p.name),scores:H.players.map(p=>[p.name,sc[p.name]||0]).sort((a,b)=>b[1]-a[1])};
   H.phase='result';broadcast();
 }
-function hostLobby(){H.phase='lobby';H.players.forEach(p=>Object.assign(p,{inGame:false,alive:false,imp:false,ready:false,vote:null}));Object.assign(H,{verdict:null,result:null,music:null,timer:null});broadcast()}
+function hostLobby(){H.phase='lobby';H.players.forEach(p=>Object.assign(p,{inGame:false,alive:false,imp:false,ready:false,vote:null}));Object.assign(H,{verdict:null,result:null,music:null,timer:null,gs:null,note:null});broadcast()}
 function hostKick(id){if(!isHost||id===myId)return;const p=hp(id);if(!p)return;
   ask('Wyrzucić '+p.name+'?','Będzie mógł wbić ponownie z kodem.','Wyrzuć',()=>{sendTo(id,{t:'kicked'});const c=hostConns.get(id);setTimeout(()=>{try{c&&c.close()}catch(e){}},300);hostConns.delete(id);H.players=H.players.filter(q=>q.id!==id);broadcast()})}
 
@@ -1212,7 +1283,7 @@ function leaveOnline(msg){
 let curSid=null,schedSid=null,sentSid=null,playT=0,pendPlay=null;
 function syncAudio(){
   if(!online)return;
-  const s=ST&&ST.phase==='talk'&&ST.music&&ST.music.song;
+  const s=ST&&ST.phase==='talk'&&!ST.gs&&ST.music&&ST.music.song;
   const me=ST&&ST.players.find(p=>p.id===myId);
   if(!s||!me||!me.inGame){if(curSid){stopAudio();schedSid=null}$('#otTap').hidden=true;return}
   if(s.sid!==curSid){const sid=curSid=s.sid;schedSid=null;clearTimeout(playT);$('#otTap').hidden=true;
@@ -1232,7 +1303,7 @@ const nm=id=>{const p=ST.players.find(q=>q.id===id);return p?p.name:'?'};
 function renderOnline(){
   if(!ST||!online)return;
   const me=ST.players.find(p=>p.id===myId);if(!me)return;
-  const ph=ST.phase;
+  const ph=ST.phase;rGuess(me);
   if(ph!=='lobby'&&!me.inGame){$('#owCode').textContent=ST.code;show('owait');return}
   if(ph==='lobby')rLobby(me);else if(ph==='reveal')rCard(me);else if(ph==='talk')rTalk(me);else if(ph==='vote')rVote(me);else if(ph==='verdict')rVerdict(me);else if(ph==='result')rResult(me);
 }
@@ -1314,7 +1385,28 @@ function rVote(me){
   dock('ovDock',isHost);
 }
 $('#ovGrid').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(!b)return;myVote=b.dataset.v;net({t:'vote',target:myVote});buzz(10);$$('#ovGrid .pl').forEach(x=>x.setAttribute('aria-pressed',x===b))});
-$('#ovBack').addEventListener('click',()=>{H.phase='talk';broadcast()});
+$('#ovBack').addEventListener('click',()=>{if(H.gs)return;H.phase='talk';broadcast()});
+let lastNote='';
+function rGuess(me){
+  const g=ST.gs,ph=ST.phase,act=['talk','vote','verdict'].includes(ph)&&me.inGame,ov=$('#ogs');
+  const iImp=!!(myCard&&myCard.g===ST.game&&myCard.imp),vg=ph==='verdict'&&ST.verdict&&ST.verdict.guessing;
+  const fab=$('#oGuessBtn');fab.hidden=!(act&&!g&&iImp&&me.alive&&!vg);if(fab.hidden)closeM('mOg');
+  if(ST.note&&ST.note.k!==lastNote){lastNote=ST.note.k;if(act){toast(ST.note.text);buzz([60,40,60])}}
+  ov.hidden=!(g&&act);if(ov.hidden)return;
+  const voted=g.voted.includes(myId),canVote=!iImp&&!voted&&g.nv>0,hostFb=isHost&&g.nv===0,need=Math.floor(g.nv/2)+1;
+  $('#ogsLbl').textContent=g.from==='last'?'Ostatnia szansa!':'Impostor się ujawnia!';
+  $('#ogsWho').textContent=g.id===myId?'Twój strzał':`${g.name} zgaduje hasło`;
+  $('#ogsTxt').textContent='„'+g.text+'”';
+  $('#ogsMine').innerHTML=!iImp&&myCard&&myCard.word?`Wasze hasło: <b style="color:var(--ink)">${esc(myCard.word)}</b>`:'';
+  $('#ogsBtns').hidden=!(canVote||hostFb);
+  $('#ogsBar').textContent=g.nv?`Trafił ${g.y} · Pudło ${g.n}`:'';
+  $('#ogsRule').textContent=g.nv?`Głosuje załoga. Trafienie przy ${need} ${plural(need,'głosie','głosach','głosach')} „Trafił”.${g.from==='last'?'':' Pudło — impostor odpada.'}`:'Nikogo z załogi nie ma online — decyduje host.';
+  $('#ogsWait').textContent=(voted?'Głos oddany ✓ ':'')+(g.wait.length?'Czekamy na: '+g.wait.join(', '):'');
+}
+function gvote(h){const g=ST&&ST.gs;if(!g)return;buzz(10);if(isHost&&g.nv===0){gsResolve(h);return}net({t:'gvote',hit:h})}
+$('#ogsYes').addEventListener('click',()=>gvote(true));$('#ogsNo').addEventListener('click',()=>gvote(false));
+$('#oGuessBtn').addEventListener('click',()=>{$('#ogIn').value='';openM('mOg');setTimeout(()=>$('#ogIn').focus(),120)});
+$('#ogForm').addEventListener('submit',e=>{e.preventDefault();const t=$('#ogIn').value.trim();if(!t)return;$('#ogIn').blur();closeM('mOg');net({t:'guess',text:t})});
 let lastVerdictKey='';
 function rVerdict(me){
   show('overdict');const v=ST.verdict,vd=$('#ovd');
@@ -1328,18 +1420,18 @@ function rVerdict(me){
     $('#ovdForm').hidden=!(iAm&&v.guessing&&!v.guess);
     $('#ovdGuessBody').innerHTML=v.guess?`<p class="small" style="margin:6px 0 0">Strzał: <b style="color:var(--ink);font-size:18px">„${esc(v.guess)}”</b>${v.missed?' — <b style="color:var(--red)">pudło!</b>':''}</p>`:v.missed?'<p class="small">Pudło!</p>':iAm?'<p class="small" style="margin:6px 0 0">Zgadnij hasło. Trafisz — wygrywasz!</p>':`<p class="small" style="margin:6px 0 0">${esc(v.name)} próbuje zgadnąć hasło…</p>`;
     const ipOn=(ST.players.find(p=>p.id===v.id)||{}).online;
-    $('#ovdJudge').hidden=!(isHost&&v.guessing&&(v.guess||!ipOn));
+    $('#ovdJudge').hidden=!(isHost&&v.guessing&&!v.guess&&!ipOn);
   }
   const blocked=v.guessing;
   dock('ovdDock',isHost&&!blocked);$('#ovdNext').textContent=v.next?'Zobacz wynik':'Kolejna runda';
-  $('#ovdWait').textContent=blocked?(!v.guess?(v.id===myId?'':`Oczekiwanie… ${v.name} wpisuje hasło`):(isHost?'':'Oczekiwanie… host ocenia strzał')):(isHost?'':'Czekamy na hosta…');
+  $('#ovdWait').textContent=blocked?(!v.guess?(v.id===myId?'':`Oczekiwanie… ${v.name} wpisuje hasło`):'Oczekiwanie… załoga ocenia strzał'):(isHost?'':'Czekamy na hosta…');
 }
 $('#ovdForm').addEventListener('submit',e=>{e.preventDefault();const t=$('#ovdIn').value.trim();if(!t)return;net({t:'guess',text:t});$('#ovdIn').value='';$('#ovdIn').blur()});
 $('#ojYes').addEventListener('click',()=>hostJudge(true));$('#ojNo').addEventListener('click',()=>hostJudge(false));
 $('#ovdNext').addEventListener('click',()=>hostAfter());
 let lastResKey='';
 function rResult(me){
-  show('oresult');const r=ST.result;fillResult('or',r.win,r.guessed,r.word,r.cat,r.imps);
+  show('oresult');const r=ST.result;fillResult('or',r.win,r.guessed,r.word,r.cat,r.imps,r.note);
   $('#orScores').innerHTML=r.scores.map(([n,p],i)=>`<div class="kv"><span>${i+1}. ${esc(n)}</span><b>${p} pkt</b></div>`).join('');
   const k=ST.game+'';if(lastResKey!==k){lastResKey=k;buzz(r.win?[80,60,80,60,200]:40)}
   dock('orDock',isHost);$('#orWait').hidden=isHost;
